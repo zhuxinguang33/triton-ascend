@@ -268,10 +268,8 @@ UpdateConditionInfoPassLegacy::allocSSBuffer(ModuleOp module) {
     return ssbufferMemrefs;
   }
 
-  scope::ScopeOp firstScope, cubeScope, vectorScope;
+  scope::ScopeOp cubeScope, vectorScope;
   module.walk<WalkOrder::PreOrder>([&](scope::ScopeOp scopeOp) {
-    if (!firstScope)
-      firstScope = scopeOp;
     bool isCube, isVector;
     if (succeeded(getScopeType(scopeOp, isCube, isVector))) {
       if (isCube && !cubeScope)
@@ -284,27 +282,20 @@ UpdateConditionInfoPassLegacy::allocSSBuffer(ModuleOp module) {
     return WalkResult::advance();
   });
 
-  // Cube accesses both counter banks through these fixed addresses.
-  if (firstScope) {
-    builder.setInsertionPoint(firstScope);
-    auto loc = firstScope.getLoc();
-    for (int i = 0; i < numBuffers; i++) {
-      auto memref0 = createPointerCastOp(builder, loc, i * VALUE_SSBUF_OFFSET);
-      auto memref1 = createPointerCastOp(
-          builder, loc, VECTOR_SSBUF_OFFSET + i * VALUE_SSBUF_OFFSET);
-      ssbufferVec0Memrefs.push_back(memref0.getResult());
-      ssbufferVec1Memrefs.push_back(memref1.getResult());
-    }
-  }
-
-  // Initialize both fixed counter banks at Cube entry.
+  // Create both fixed counter pointers in the Cube scope that uses them.
   if (cubeScope) {
     builder.setInsertionPointToStart(&cubeScope->getRegion(0).front());
     auto loc = cubeScope.getLoc();
     Value zero = builder.create<arith::ConstantIntOp>(loc, 0, CONST_INT_TYPE);
     for (int i = 0; i < numBuffers; ++i) {
-      builder.create<memref::StoreOp>(loc, zero, ssbufferVec0Memrefs[i]);
-      builder.create<memref::StoreOp>(loc, zero, ssbufferVec1Memrefs[i]);
+      int offset = i * VALUE_SSBUF_OFFSET;
+      auto memref0 = createPointerCastOp(builder, loc, offset);
+      auto memref1 =
+          createPointerCastOp(builder, loc, VECTOR_SSBUF_OFFSET + offset);
+      builder.create<memref::StoreOp>(loc, zero, memref0);
+      builder.create<memref::StoreOp>(loc, zero, memref1);
+      ssbufferVec0Memrefs.push_back(memref0.getResult());
+      ssbufferVec1Memrefs.push_back(memref1.getResult());
     }
   }
 
